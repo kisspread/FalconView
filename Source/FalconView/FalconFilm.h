@@ -12,7 +12,7 @@ struct FFalconFilm
     int32 Written = 0;
     bool Failed = false;
 
-    void Write(int Width, int Height, const TArray<FColor>& Pixels, bool Turn)
+    void Write(int Width, int Height, const TArray<FColor>& Pixels, const TCHAR* Scene)
     {
         if (Failed) return;
         if (!Pipe)
@@ -20,7 +20,7 @@ struct FFalconFilm
             void* Read = nullptr;
             if (!FPlatformProcess::CreatePipe(Read,Pipe,true)) { Failed=true; return; }
             const FString Base = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/
-                TEXT("Sound")/(Turn ? TEXT("Turn") : TEXT("Pilot")));
+                TEXT("Sound")/Scene);
             const FString Args = FString::Printf(TEXT("-v error -y -f rawvideo -pix_fmt bgra -s %dx%d -r 60 -i pipe:0 -i \"%s.wav\" ")
                 TEXT("-vf scale=out_color_matrix=bt709:out_range=limited,format=yuv420p -color_primaries bt709 -colorspace bt709 ")
                 TEXT("-color_trc bt709 -c:v libx264 -crf 18 -preset veryfast -c:a aac -b:a 256k -movflags +faststart \"%s.mp4\""),

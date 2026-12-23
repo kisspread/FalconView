@@ -88,7 +88,7 @@ static const float2 pool=float2(-41.57f,469.8f);
 // Veil spilling over the ledge on the west wall. The advection coordinate is
 // release time, so the threads accelerate and lengthen in free fall.
 float3 cascade(float3 origin,float3 d,float range,float t,float3 behind,float jitter,bool reflected){
-    if(origin.z<-370||origin.z>515)return behind;
+    if(FreeFlight==0 && (origin.z<-370||origin.z>515))return behind;
     float3 inv=(step(0,d)*2-1)/max(abs(d),.00001);
     float3 t0=(float3(-54,-.5f,457)-origin)*inv;
     float3 t1=(float3(-29,53,487)-origin)*inv;

@@ -26,7 +26,7 @@ private:
  UPROPERTY() TArray<TObjectPtr<UTexture>> TraceAssets;
  TSharedPtr<struct FFalconPilot> Pilot;
  TSharedPtr<class FFalconSound> Mix;
- bool DemoControls=false, BoundaryDemo=false, ShowBounds=false;
+ bool DemoControls=false, BoundaryDemo=false, ExploreDemo=false, ShowBounds=false;
  double DemoTime=0;
  double Time=0;
  double Step=0;
@@ -36,6 +36,6 @@ private:
  virtual void EndPlay(const EEndPlayReason::Type Reason) override;
  void WriteFrame(int32 Width,int32 Height,const TArray<FColor>& Pixels);
  int32 Frame=0;
- bool Hold=false;
+ bool Hold=false, Cruise=false;
  void Pose();
 };

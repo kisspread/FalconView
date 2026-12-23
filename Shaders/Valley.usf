@@ -19,6 +19,7 @@ float4x4 WorldToClip;
 float3 EyeMeters;
 float FlightTime;
 float FlowSeconds;
+uint FreeFlight;
 uint Collect;
 float3 ShutterTravel;
 uint CinemaQuality;
@@ -158,10 +159,12 @@ void ValleyCS(uint3 id:SV_DispatchThreadID){
   xi=frac(52.982*xi+.618034*floor(FlightTime*60));
   if(distanceM<37800)
    col=atmosphere(col,eye,rd,distanceM,sun,FlowSeconds,xi);
-  if(FlightTime>14&&FlightTime<28.4)
+  if(FreeFlight!=0 || (FlightTime>14&&FlightTime<28.4))
    col=cascade(eye,rd,distanceM,FlowSeconds,col,rnd(seed+779),false);
   col=overcast(eye,rd,sun,FlowSeconds,distanceM,col,.25+.5*xi,int(CinemaQuality));
-  if((FlightTime>10.2&&FlightTime<16.9)||(FlightTime>20.32&&FlightTime<29.3))
+  if(FreeFlight!=0 && ((eye.y>333 && eye.y<777) || eye.y<15))
+   col=droplets(eye,rd,ShutterTravel,sun,FlightTime,distanceM,col,eye.y>300);
+  else if(FreeFlight==0 && ((FlightTime>10.2&&FlightTime<16.9)||(FlightTime>20.32&&FlightTime<29.3)))
    col=droplets(eye,rd,ShutterTravel,sun,FlightTime,distanceM,col,FlightTime<18);
  }
  ResultRT[px]=float4(max(0,col)*View.PreExposure,source.a);

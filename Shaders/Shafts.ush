@@ -115,6 +115,7 @@ float2 rand2(uint a){return float2(rnd(a),rnd(a+0x49281u));}
 float3 droplets(float3 o,float3 rt,float3 vel,float3 sun,float t,float maxDist,float3 color,bool falling) {
     float cloud=window(10.25f,12.41f,15.38f,16.82f,t);
     float skim=window(20.39f,21.07f,28.68f,29.3f,t);
+    if(FreeFlight!=0){ cloud=window(333,384,660,777,o.y); skim=sstep(12,.8,o.y)*sstep(.008,.22,length(vel)); }
     float amount=falling?cloud:skim;
     if(amount<=0.f)return color;
     float3 ro=falling?float3(o.x,o.z,-o.y):o;

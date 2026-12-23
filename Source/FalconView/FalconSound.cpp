@@ -38,7 +38,7 @@ namespace FalconAudio
         float Pass = 0, PassPan = 0, River = 0, Spray = 0, Torrent = 0, Wall = 0, Stream = 0;
         FCall Call[2];
 
-        void Flock(float T, const Sight& S, float Dt, bool Cut)
+        void Flock(const FFalconPilot& Pilot, float T, const Sight& S, float Dt, bool Cut)
         {
             // One voice follows the lead gull. A second locks to the first
             // responding neighbour, so a change of nearest bird cannot tear a cry.
@@ -47,7 +47,7 @@ namespace FalconAudio
             float Distance[gullCount], Pan[gullCount], Closing[gullCount];
             for (int I=0; I<gullCount; ++I)
             {
-                const Gull G = bird(T,I);
+                const Gull G = Pilot.Gull(T,I);
                 const V Offset = G.pos-S.p;
                 const float D = len(Offset);
                 const V Unit = norm(Offset);
@@ -62,7 +62,7 @@ namespace FalconAudio
                 Energy += Wake;
                 PassPan += Wake * Pan[I];
             }
-            if (T<=4.8f || T>=22.4f)
+            if (!Pilot.BirdsVisible(T))
             {
                 Call[0] = Call[1] = FCall{};
                 return;
@@ -107,7 +107,7 @@ namespace FalconAudio
             Dt = max(.0001f,Dt);
             const Sight S = Pilot.View(T);
             const V P = S.p;
-            const V Velocity = Cut ? (position(T+.012f)-position(T-.012f))*(Pilot.Rate/.024f) : (P-LastEye)/Dt;
+            const V Velocity = Cut ? (Pilot.Free ? V{} : (position(T+.012f)-position(T-.012f))*(Pilot.Rate/.024f)) : (P-LastEye)/Dt;
             LastEye = P;
             const V Wind = v(1.52f,-.12f,.47f);
             Speed = min(160.f,len(Velocity-Wind));
@@ -141,7 +141,7 @@ namespace FalconAudio
             Wall = .84f*dot(norm(Pool),S.r);
             Stream = .42f*dot(norm(v(X,-6,0)),S.r);
             Shelter = max(.54f*Ground,.96f*smooth(.49f,.055f,S.lens));
-            Flock(T+Pilot.FlockOffset,S,Dt,Cut);
+            Flock(Pilot,T,S,Dt,Cut);
         }
 
         void Values(int Layer, TArray<FDreamSFXValue>& Out) const
@@ -327,54 +327,69 @@ void FFalconSound::Finish()
     }
 }
 
-static bool VerifyCorridor()
+static bool VerifyAirspace()
 {
     using namespace peregrine;
-    const auto& Box = FFalconCorridor::Get();
-    int Cases = 0;
-    // Approach all six faces, hold the triggering key through recovery and
-    // check both containment and actual reverse travel, including hitches.
+    const auto Box=FFalconAirspace::Bounds();
+    int Cases=0;
     for (float Dt : {1.f/120,1.f/30,.1f,.25f})
     {
-        for (int Target : {-3,-2,-1,1,2,3})
+        for (int Wall : {-2,-1,1,2})
         {
             FFalconPilot P;
+            auto& F=P.Flight;
+            F.Start();
+            F.P=v(Wall==1?990.f:Wall==-1?-990.f:0.f,290.f,Wall==2?1590.f:Wall==-2?-950.f:0.f);
+            F.Yaw=Wall==1 ? PiF*.5f : Wall==-1 ? -PiF*.5f : Wall==-2 ? PiF : 0;
+            F.Pitch=0;
+            const auto Origin=F.P, Heading=F.Forward();
             FFalconInput I;
-            double T = Target==1 ? 36.7 : Target==-1 ? .3 : 23.;
-            if (Target==-1) P.Direction=-1;
-            if (FMath::Abs(Target)==2) I.Steer=Target*.5f;
-            if (FMath::Abs(Target)==3) I.Climb=Target/3.f;
-            const int StartDir = P.Direction;
-            double Contact = -1, Clock = T;
-            bool WrongFace = false;
-            for (int J=0; J*Dt<4.4f; ++J)
+            I.Throttle=1;
+            I.Boost=true;
+            double Time=0;
+            while (Time<3.2)
             {
-                P.Advance(T,Dt,I);
-                if (P.Face)
-                {
-                    Contact=T;
-                    WrongFace |= P.Face!=Target;
-                }
-                const FVector Centre(Box.Distance(T),P.Side,P.Height);
-                const FBox Bird(Centre-Box.HalfBird,Centre+Box.HalfBird);
-                const auto S = P.View(float(T));
-                if (!Box.Bounds.ExpandBy(.0001).IsInsideOrOn(Bird.Min) ||
-                    !Box.Bounds.ExpandBy(.0001).IsInsideOrOn(Bird.Max) ||
-                    !FMath::IsFinite(dot(S.f,S.u)) || fabsf(len(S.f)-1)>.0002f ||
-                    fabsf(dot(S.f,S.r))>.0002f || P.FlowTime(float(T))<=Clock) return false;
-                Clock=P.FlowTime(float(T));
+                P.Advance(Time,Dt,I);
+                if (!Box.IsInsideOrOn(FVector(F.P.x,F.P.y,F.P.z)) || (F.Face && F.Face!=Wall)) return false;
             }
-            if (Contact<0 || WrongFace || P.Hits!=1 || P.Direction!=-StartDir || P.Face ||
-                (T-Contact)*P.Direction<.45 || fabsf(P.Side)>.01f || fabsf(P.Height)>.01f)
-            {
-                UE_LOG(LogTemp,Error,TEXT("FalconBox target=%d dt=%.4f hits=%d dir=%d route=%.3f"),
-                    Target,Dt,P.Hits,P.Direction,T);
-                return false;
-            }
+            if (F.Hits!=1 || F.Face || dot(Heading,F.Forward())>-.99f || dot(F.P-Origin,Heading)>-80.f) return false;
             ++Cases;
         }
+
+        FFalconPilot P;
+        P.Reset();
+        auto& F=P.Flight;
+        const auto Origin=F.P;
+        double Time=0;
+        auto Simulate=[&](float Seconds,FFalconInput I)
+        {
+            const double End=Time+Seconds;
+            while(Time<End-.00001) P.Advance(Time,Dt,I);
+        };
+        Simulate(44,{});
+        if (len(F.P-Origin)>.0001f || F.Hits || F.Yaw!=0 || fabsf(F.Pitch+.19f)>.0001f) return false;
+        FFalconInput I;
+        I.Steer=1;
+        Simulate(6,I);
+        if (F.P.x<Origin.x+240 || F.Hits) return false;
+        Simulate(2,{});
+        const V Released=F.P;
+        Simulate(5,{});
+        if (len(F.P-Released)>.001f) return false;
+        I={}; I.Climb=1; I.Boost=true;
+        Simulate(16,I);
+        if (F.P.y!=FFalconAirspace::Ceiling || F.Hits) return false;
+        I.Climb=-1;
+        Simulate(17,I);
+        if (fabsf(F.P.y-.85f)>.001f || F.Hits) return false;
+        ++Cases;
     }
-    UE_LOG(LogTemp,Display,TEXT("FalconBox passed=%d length=%.2fm"),Cases,Box.Metres[Box.Last]);
+    for (int I=0;I<=3700;++I)
+    {
+        const V Point=position(I*.01f);
+        if (!Box.IsInsideOrOn(FVector(Point.x,Point.y,Point.z))) return false;
+    }
+    UE_LOG(LogTemp,Display,TEXT("FalconBox tests=%d world=2000x2560m routeSamples=3701 idleSeconds=44 lateralMetres>240"),Cases);
     return true;
 }
 
@@ -385,8 +400,8 @@ bool FFalconSound::Proof()
     using namespace FalconAudio;
     constexpr int Frames = Rate/60;
     IFileManager::Get().MakeDirectory(*Directory(),true);
-    if (!VerifyCorridor()) return false;
-    for (int Test=0; Test<3; ++Test)
+    if (!VerifyAirspace()) return false;
+    for (int Test=0; Test<4; ++Test)
     {
         DreamSFX::V2::FGraphInstance Graphs[Layers];
         for (int I=0; I<Layers; ++I)
@@ -406,10 +421,13 @@ bool FFalconSound::Proof()
         FalconAudio::FListener S;
         FFalconPilot Pilot;
         const bool Boundary = Test==2;
-        double Route = Boundary ? 23. : 0.;
-        FString Table = TEXT("seconds,route,speed,bank,fold,down,up,sweep,lead,reply,wake,pan,river,falls,airRms,wingRms,flockRms,waterRms\n");
+        const bool Explore = Test==3;
+        Pilot.Free = Boundary || Explore;
+        Pilot.Reset(Boundary?4:0);
+        double Route = 0;
+        FString Table = TEXT("seconds,route,speed,bank,fold,down,up,sweep,lead,reply,wake,pan,river,falls,airRms,wingRms,flockRms,waterRms,x,y,z,yaw,pitch,hits\n");
         const double Start = FPlatformTime::Seconds();
-        for (int Frame=0; Route<durationSeconds-1.e-6 && Frame<(Boundary ? 360 : 60*80); ++Frame)
+        for (int Frame=0; Route<durationSeconds-1.e-6 && Frame<(Boundary ? 360 : Explore ? 720 : 60*80); ++Frame)
         {
             S.Sample(Pilot,float(Route),1.f/60,Frame==0);
             Table += FString::Printf(TEXT("%.5f,%.5f,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f"),
@@ -430,17 +448,21 @@ bool FFalconSound::Proof()
                 }
                 Table += FString::Printf(TEXT(",%.7f"),FMath::Sqrt(Energy/(2*Frames)));
             }
-            Table += TEXT("\n");
+            const auto& F=Pilot.Flight;
+            const V Eye=Pilot.View(float(Route)).p;
+            Table+=FString::Printf(TEXT(",%.3f,%.3f,%.3f,%.4f,%.4f,%d\n"),Eye.x,Eye.y,Eye.z,F.Yaw,F.Pitch,F.Hits);
             const auto Input = Boundary ? FFalconInput::Boundary((Frame+1)/60.f) :
+                Explore ? FFalconInput::Explore((Frame+1)/60.f,1.f/60) :
                 Test==1 ? FFalconInput::Demo(float(Route)) : FFalconInput{};
-            Pilot.Advance(Route,1.f/60,Input,true);
+            Pilot.Advance(Route,1.f/60,Input);
         }
         UE_LOG(LogTemp,Display,TEXT("FalconMix test cpu wall=%.3fs audio=%.3fs"),FPlatformTime::Seconds()-Start,Stereo.Num()/(Rate*2.));
         for (int I=0; I<Stereo.Num(); ++I)
             Stereo[I] *= smooth(0,Rate*.03f,float(min(I,Stereo.Num()-1-I)/2));
-        if (Boundary && (Pilot.Hits!=1 || Pilot.Direction!=-1 || Route>=23)) return false;
-        if (!Boundary && (Pilot.Hits || Route<durationSeconds-1.e-6)) return false;
-        const FString Base = Boundary ? TEXT("Turn") : Test==1 ? TEXT("Pilot") : TEXT("Flight");
+        if (Boundary && (Pilot.Flight.Hits!=1 || Pilot.Flight.Forward().z>-.95f || Pilot.Flight.P.z>=1570)) return false;
+        if (Explore && (Pilot.Flight.Hits || len(Pilot.Flight.Velocity)>.1f)) return false;
+        if (!Pilot.Free && Route<durationSeconds-1.e-6) return false;
+        const FString Base = Boundary ? TEXT("Turn") : Explore ? TEXT("Explore") : Test==1 ? TEXT("Pilot") : TEXT("Flight");
         if (!FFileHelper::SaveStringToFile(Table,*(Directory()/(Base+TEXT(".csv"))),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)
             || !Save(Base+TEXT(".wav"),Stereo,2,Rate)) return false;
     }

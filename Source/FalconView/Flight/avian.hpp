@@ -21,9 +21,8 @@ inline void ellipsoid(Mesh &m,V center,V radii,V col,int segments=12,float taper
         }
     }
 }
-inline void gull(Mesh &m,float t,int id){
+inline void gull(Mesh &m,float t,int id,const Gull& g,float trailingFlap){
     uint32_t start=m.pt.size();
-    Gull g=bird(t,id);
     V snow=v(1,.987f,.923f),mantle=v(.732f,.777f,.816f),black=v(.039f,.044f,.053f);
     ellipsoid(m,v(0,0,-.01f),v(.079f,.083f,.238f),snow,12,.18f);
     ellipsoid(m,v(0,.053f,-.048f),v(.07f,.042f,.178f),mantle,12,.18f);
@@ -34,7 +33,7 @@ inline void gull(Mesh &m,float t,int id){
     for(float side:{-1,1}){
         ellipsoid(m,v(side*.058f,.066f,.258f),v(.008f,.009f,.009f),black,6);
         float a=.216f+.793f*f+.084f*side*sinf(t*17+id);
-        float b=-.141f+ .83f*bird(t-.038f,id).flap;
+        float b=-.141f+ .83f*trailingFlap;
         V arm=v(side*cosf(a),sinf(a),0),hand=v(side*cosf(b),sinf(b),0);
         auto section=[&](float u,float c) {
             float r=u*.77f;
@@ -83,7 +82,7 @@ inline void gull(Mesh &m,float t,int id){
 }
 inline Mesh flock(float t) {
     Mesh m;
-    if(t>4.8f&&t<22.4f)for(int i=0;i<gullCount;i++)gull(m,t,i);
+    if(t>4.8f&&t<22.4f)for(int i=0;i<gullCount;i++)gull(m,t,i,bird(t,i),bird(t-.038f,i).flap);
     return m;
 }
 struct Wing {
