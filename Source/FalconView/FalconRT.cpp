@@ -31,6 +31,7 @@ class FFalconLightCS final : public FGlobalShader {
   SHADER_PARAMETER(FMatrix44f, WorldToClip)
   SHADER_PARAMETER(FVector3f, EyeMeters)
   SHADER_PARAMETER(float, FlightTime)
+  SHADER_PARAMETER(float, FlowSeconds)
   SHADER_PARAMETER(FVector3f, ShutterTravel)
   SHADER_PARAMETER(uint32, CinemaQuality)
   SHADER_PARAMETER(uint32, Collect)
@@ -72,7 +73,7 @@ void FFalconRT::Dispatch(FPostOpaqueRenderParameters& in){
  p->InverseClip=FMatrix44f(v.ViewMatrices.GetClipToTranslatedWorld());
  p->WorldToClip=FMatrix44f(v.ViewMatrices.GetTranslatedWorldToClip());
  p->EyeMeters=FVector3f(v.ViewMatrices.GetViewOrigin()*.01);
- p->FlightTime=Seconds;
+ p->FlightTime=Seconds; p->FlowSeconds=FlowSeconds;
  p->ShutterTravel=Travel; p->CinemaQuality=Quality;
  p->NoiseData=Noise;
  p->Clouds=Weather;

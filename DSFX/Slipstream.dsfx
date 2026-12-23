@@ -1,0 +1,57 @@
+sound falcon.slipstream
+# Air speed in metres per second. Mono pressure core and uncorrelated outer shear.
+preview 8 s
+clock 100 Hz
+seed 428301 mulberry32
+input speed range 0 160 default 0
+input bank range -1 1 default 0
+input tuck range 0 1 default 0
+input lift range 0 1 default 0
+input vapour range 0 1 default 0
+input shelter range 0 1 default 0
+audition {
+  speed=29+85*sin(time*pi/8)^2
+  bank=.7*sin(1.8*time)
+  tuck=clamp(speed/40-1,0,1)
+  vapour=clamp(1-max(time-3,3-time)*2,0,1)
+}
+resources {
+  core=buffer.white(6.73s,channels=1)
+  swirl=buffer.brown_loop(5.13s,random=mulberry32,crossfadeFrames=3072,step=.02,level=3.5)
+  edge=buffer.pink(4.03s)
+}
+bus air {
+  sum=gain() -> veil=lowpass(cutoffHz=16500,q=.59) -> out=compressor(thresholdDb=-9,kneeDb=6,ratio=6,attackSeconds=.003,releaseSeconds=.16)
+  noise(buffer=core) -> highpass(cutoffHz=29,q=.67) -> chest=lowpass(cutoffHz=113,q=.77) -> mass=gain(level=0) -> sum
+  noise(buffer=swirl) -> highpass(cutoffHz=53,q=.76) -> pool=bandpass(cutoffHz=160,q=.79) -> roll=gain(level=0) -> yaw=pan(position=0) -> sum
+  noise(buffer=edge,offset=.23) -> sheet=bandpass(cutoffHz=502,q=.82) -> rush=gain(level=0) -> yaw
+  noise(buffer=edge,offset=2.36,playbackRate=.87) -> jets=bandpass(cutoffHz=1702,q=.71) -> wash=gain(level=0) -> sum
+  noise(buffer=edge,offset=1.27,playbackRate=1.15) -> bandpass(cutoffHz=4940,q=.64) -> hiss=gain(level=0) -> sum
+  noise(buffer=edge,offset=.92,playbackRate=1.31) -> tipL=bandpass(cutoffHz=650,q=13) -> pan(position=-.64) -> flute=gain(level=0) -> sum
+  noise(buffer=edge,offset=1.91,playbackRate=.71) -> tipR=bandpass(cutoffHz=650,q=15) -> pan(position=.64) -> flute
+}
+memory { q=0; power=0; gust=1; ripple=1; tilt=0; whistle=0 }
+state idle { tick mix }
+rule mix {
+  gust=.953*gust+rand(-.023,.117)
+  ripple=.72*ripple+rand(.055,.505)
+  q=clamp((speed-19)/97,0,1)
+  power=(.047+.91*q^1.31)*(.91+.21*lift+.09*tuck)*gust*(1-.66*shelter)
+  tilt=clamp(.32*bank+.047*sin(time*3.7)+.04*(ripple-1),-.52,.52)
+  whistle=254+820*q+48*(gust-1)+13*(ripple-1)
+  air.chest:cutoffHz=target(87+43*q,.09) at now
+  air.mass:level=target(2.81*power*(.42+.58*ripple),.028) at now
+  air.pool:cutoffHz=target(115+108*q+26*lift,.07) at now
+  air.roll:level=target(.745*power*(.52+.48*ripple),.027) at now
+  air.yaw:position=target(tilt,.043) at now
+  air.sheet:cutoffHz=target(371+330*q+92*(gust-1),.085) at now
+  air.rush:level=target(.014+.445*power,.043) at now
+  air.jets:cutoffHz=target(1180+940*q,.07) at now
+  air.wash:level=target(.014+.219*power,.052) at now
+  air.hiss:level=target(.006+.092*power+.048*vapour*ripple,.036) at now
+  air.tipL:cutoffHz=target(whistle*.95,.03) at now
+  air.tipR:cutoffHz=target(whistle*1.07,.032) at now
+  air.flute:level=target(tuck*(.068+.29*power)*(.68+.32*ripple),.062) at now
+  air.veil:cutoffHz=target(16600-11200*vapour-4800*shelter,.074) at now
+}
+output air.out

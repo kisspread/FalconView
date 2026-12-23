@@ -126,7 +126,7 @@ float3 shadeWater(float3 o,float3 rd,float3 sun,float range,float t,uint seed){
     } else {
         mirror=waterSky(p,refl,sun,t);
     }
-    if(t>19.2f&&t<27.95f)mirror=cascade(mirrorOrigin,refl,hit>=13400?900.f:hit,t,mirror,rnd(seed+301),true);
+    if(FlightTime>19.2f&&FlightTime<27.95f)mirror=cascade(mirrorOrigin,refl,hit>=13400?900.f:hit,t,mirror,rnd(seed+301),true);
     float highlight=pow(saturate(dot(refl,sun)),2100.f);
     mirror+=solar*highlight*lit*4.6f;
     float3 water=lerp(bath,mirror,min(.975f,F));

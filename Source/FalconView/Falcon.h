@@ -15,6 +15,8 @@ public:
  virtual void BeginPlay() override;
  virtual void Tick(float Delta) override;
 private:
+ friend class FFalconControlsTest;
+ TSharedPtr<struct FFalconFilm> Film;
  UPROPERTY() TObjectPtr<class ACameraActor> Eye;
  UPROPERTY() TObjectPtr<class UProceduralMeshComponent> Birds;
  UPROPERTY() TObjectPtr<class UProceduralMeshComponent> Wings;
@@ -22,6 +24,10 @@ private:
  UPROPERTY() TArray<TObjectPtr<class UMaterialInstanceDynamic>> Surfaces;
  TSharedPtr<struct FFalconRT,ESPMode::ThreadSafe> Trace;
  UPROPERTY() TArray<TObjectPtr<UTexture>> TraceAssets;
+ TSharedPtr<struct FFalconPilot> Pilot;
+ TSharedPtr<class FFalconSound> Mix;
+ bool DemoControls=false, BoundaryDemo=false, ShowBounds=false;
+ double DemoTime=0;
  double Time=0;
  double Step=0;
  int32 ExportFPS=0;

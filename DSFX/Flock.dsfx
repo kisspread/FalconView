@@ -1,0 +1,72 @@
+sound falcon.flock
+# Two moving calls plus the pooled downwash of all nearby gulls.
+preview 4 s
+clock 120 Hz
+seed 411399 mulberry32
+input leadHz range 200 2100 default 760
+input leadAmp range 0 1 default 0
+input leadPan range -1 1 default 0
+input replyHz range 200 2100 default 790
+input replyAmp range 0 1 default 0
+input replyPan range -1 1 default 0
+input pass range 0 1 default 0
+input passPan range -1 1 default 0
+audition {
+  leadHz=665+279*max(0,sin(6.3*time))
+  leadAmp=.62*max(0,sin(6.3*time))^2
+  leadPan=.78*sin(time*2)
+  replyAmp=.24*max(0,-sin(6.3*time))^3
+  replyPan=-.35
+  pass=clamp(1-14*(time-2)^2,0,1)
+}
+resources {
+  grit=buffer.pink(3.17s)
+  breath=buffer.white(2.38s)
+  air=buffer.brown_loop(2.71s,random=mulberry32,crossfadeFrames=2048,step=.021,level=3.5)
+}
+bus birds {
+  sum=gain() -> out=compressor(thresholdDb=-10,kneeDb=5,ratio=5,attackSeconds=.002,releaseSeconds=.094)
+  root=sine(hz=750) -> gain(level=.48) -> cry=gain(level=0) -> place=pan(position=0) -> sum
+  bright=sine(hz=1500) -> gain(level=.66) -> cry
+  top=sine(hz=2250) -> gain(level=.58) -> cry
+  split=sine(hz=780) -> gain(level=.31) -> cry
+  rough=sine(hz=1560) -> gain(level=.41) -> cry
+  noise(buffer=breath) -> bandpass(cutoffHz=3600,q=.86) -> gain(level=1.12) -> cry
+  noise(buffer=grit,offset=.27) -> formant=bandpass(cutoffHz=1600,q=7) -> gain(level=3.04) -> cry
+  sub=sine(hz=380) -> gain(level=.25) -> cry
+  answer=sine(hz=850) -> gain(level=.81) -> call=gain(level=0) -> far=pan(position=0) -> sum
+  second=sine(hz=1700) -> gain(level=.82) -> call
+  third=sine(hz=2550) -> gain(level=.53) -> call
+  breakUp=sine(hz=1740) -> gain(level=.53) -> call
+  noise(buffer=grit,offset=1.3) -> bandpass(cutoffHz=2200,q=1.72) -> gain(level=1.52) -> call
+  noise(buffer=air) -> bandpass(cutoffHz=184,q=.97) -> gain(level=.94) -> slip=gain(level=0) -> side=pan(position=0) -> sum
+  noise(buffer=grit,offset=.84) -> bandpass(cutoffHz=1250,q=.97) -> gain(level=.65) -> slip
+  noise(buffer=breath,offset=.71) -> bandpass(cutoffHz=3760,q=.88) -> gain(level=.16) -> slip
+}
+memory { base=0; mate=0; rasp=1; drift=1; wobble=1 }
+state idle { tick mix }
+rule mix {
+  drift=drift*.44+rand(.535,.585)
+  wobble=.77*wobble+rand(.205,.255)
+  base=leadHz*(drift+.019*sin(41*time)+.008*sin(129*time))
+  mate=replyHz*(rand(.986,1.014)+.011*sin(54*time))
+  rasp=rand(.62,1.38)
+  birds.root:hz=target(base,.005) at now
+  birds.bright:hz=target(2*base,.005) at now
+  birds.top:hz=target(3.01*base,.005) at now
+  birds.split:hz=target(base*1.036*wobble,.006) at now
+  birds.rough:hz=target(base*2.072*wobble,.006) at now
+  birds.sub:hz=target(base*.492,.005) at now
+  birds.formant:cutoffHz=target(2*base,.006) at now
+  birds.cry:level=target(.151*leadAmp*rasp,.006) at now
+  birds.place:position=target(leadPan,.015) at now
+  birds.answer:hz=target(mate,.006) at now
+  birds.second:hz=target(2*mate,.006) at now
+  birds.third:hz=target(3*mate,.006) at now
+  birds.breakUp:hz=target(2.063*mate*drift,.005) at now
+  birds.call:level=target(.129*replyAmp*rand(.74,1.26),.008) at now
+  birds.far:position=target(replyPan,.017) at now
+  birds.slip:level=target(pass*rasp,.014) at now
+  birds.side:position=target(passPan,.011) at now
+}
+output birds.out

@@ -4,6 +4,10 @@ THIRD_PARTY_INCLUDES_START
 #include "Flight/rocks.hpp"
 #include "Flight/avian.hpp"
 THIRD_PARTY_INCLUDES_END
+#include "Flight/Pilot.h"
+#include "FalconSound.h"
+#include "FalconFilm.h"
+#include "DrawDebugHelpers.h"
 #include "ShaderCore.h"
 #include "FalconRT.h"
 #include "TextureResource.h"
@@ -315,6 +319,13 @@ static void Valley(AActor* owner,UMaterialInstanceDynamic* water,UMaterialInterf
 }
 void AFalconMode::BeginPlay(){
  Super::BeginPlay();
+ if(FParse::Param(FCommandLine::Get(),TEXT("SoundProof"))){
+  const bool OK=FFalconSound::Proof();
+  UE_LOG(LogTemp,Display,TEXT("FalconMix proof success=%d"),OK);
+  FPlatformMisc::RequestExitWithStatus(false,OK?0:1);
+  return;
+ }
+ Pilot=MakeShared<FFalconPilot>();
  using namespace peregrine;
  auto& renderer=FModuleManager::LoadModuleChecked<IRendererModule>(TEXT("Renderer"));
  ResolutionProbe=renderer.RegisterPostOpaqueRenderDelegate(FPostOpaqueRenderDelegate::CreateLambda(
@@ -365,47 +376,79 @@ void AFalconMode::BeginPlay(){
  Air->SetTranslucentSortPriority(10);if(!dxr)Upload(Air,layer);
  FParse::Value(FCommandLine::Get(),TEXT("FlightStep="),Step);
  FParse::Value(FCommandLine::Get(),TEXT("FlightFPS="),ExportFPS);
- if(ExportFPS>0){
+ if(FParse::Param(FCommandLine::Get(),TEXT("SoundFilm"))){
+  Step=1./60;
+  Film=MakeShared<FFalconFilm>();
+  DemoControls=true;
+  Capture=UGameViewportClient::OnScreenshotCaptured().AddUObject(this,&AFalconMode::WriteFrame);
+ }else if(ExportFPS>0){
   Step=1.0/ExportFPS;
   Output.Reset(IFileManager::Get().CreateFileWriter(*(FPaths::ProjectSavedDir()/TEXT("Flight.bgra"))));
   check(Output);
   Capture=UGameViewportClient::OnScreenshotCaptured().AddUObject(this,&AFalconMode::WriteFrame);
  }
  if(Step>0)pp.MotionBlurAmount=Step>.05 ? 0 : .065f;
+ BoundaryDemo=FParse::Param(FCommandLine::Get(),TEXT("BoundaryDemo"));
+ Time=BoundaryDemo?23.:0.;
  FParse::Value(FCommandLine::Get(),TEXT("FlightStart="),Time);
+ Time=FMath::Clamp(Time,0.,36.999);
  Pose();
- if(auto* wav=LoadObject<USoundWave>(nullptr,TEXT("/Game/Falcon/soundtrack.soundtrack"))){
-  Sound=UGameplayStatics::CreateSound2D(this,wav,1,1,0,nullptr,false,false);
+ if(Step<=0 && !FParse::Param(FCommandLine::Get(),TEXT("FlightStudy"))){
+  if(FParse::Param(FCommandLine::Get(),TEXT("OriginalScore"))){
+   if(auto* wav=LoadObject<USoundWave>(nullptr,TEXT("/Game/Falcon/soundtrack.soundtrack")))
+    Sound=UGameplayStatics::CreateSound2D(this,wav,1,1,0,nullptr,false,false);
+  }else{
+   DemoControls=FParse::Param(FCommandLine::Get(),TEXT("PilotDemo"));
+   Mix=MakeShared<FFalconSound>();
+   if(!Mix->Open(*this,FParse::Param(FCommandLine::Get(),TEXT("FlightRecord"))))Mix.Reset();
+  }
  }
- UE_LOG(LogTemp,Display,TEXT("Peregrine ready, sound %d"),Sound!=nullptr);
+ UE_LOG(LogTemp,Display,TEXT("Peregrine ready, DreamSFX=%d original=%d"),Mix.IsValid(),Sound!=nullptr);
 }
 void AFalconMode::Pose(){
  using namespace peregrine;
- auto s=gaze(float(Time));
+ auto s=Pilot->View(float(Time));
  Eye->SetActorLocationAndRotation(Axis(s.p)*100,FRotationMatrix::MakeFromXY(Axis(s.f),Axis(s.r)).ToQuat());
  Eye->GetCameraComponent()->SetFieldOfView(2*atanf(.966f*s.lens)/rad);
  Air->SetWorldTransform(Eye->GetActorTransform());
  float t=float(Time);
+ const float flowTime=Pilot->FlowTime(t);
+ if(ShowBounds){
+  const auto& box=FFalconCorridor::Get();
+  for(int i=-48;i<=48;++i){
+   float station=t+i/30.f;
+   if(station<0||station>durationSeconds)continue;
+   V forward,right,up;
+   FFalconCorridor::Basis(station,forward,right,up);
+   const auto ext=box.Bounds.GetExtent();
+   const auto centre=position(station)+up*float(box.Bounds.GetCenter().Z);
+   const double half=box.Distance(station+.018)-box.Distance(station);
+   DrawDebugBox(GetWorld(),Axis(centre)*100,FVector(half,ext.Y,ext.Z)*100,
+    FRotationMatrix::MakeFromXY(Axis(forward),Axis(right)).ToQuat(),
+    Pilot->Face?FColor::Orange:FColor::Cyan,false,-1,0,1.3f);
+  }
+ }
  if(Trace){
   const float halfShutter=.5f*.36f*(1-.45f*band(18.19f,20.45f,28.8f,30.34f,t))/60.f;
-  const V dv=gaze(t+halfShutter).p-gaze(t-halfShutter).p;
+  const V dv=(gaze(t+halfShutter).p-gaze(t-halfShutter).p)*(Pilot->Rate*Pilot->Direction);
   const FVector3f delta(dv.x,dv.y,dv.z);
   auto* flow=TraceAssets[0]->GetResource();auto* field=TraceAssets[1]->GetResource();auto* volume=TraceAssets[2]->GetResource();
-  ENQUEUE_RENDER_COMMAND(FalconFrame)([rt=Trace,t,flow,field,volume,delta](FRHICommandListImmediate&){
-   rt->Seconds=t;rt->Travel=delta;
+  ENQUEUE_RENDER_COMMAND(FalconFrame)([rt=Trace,t,flow,field,volume,delta,flowTime](FRHICommandListImmediate&){
+   rt->Seconds=t;rt->FlowSeconds=flowTime;rt->Travel=delta;
    if(flow&&field&&volume){rt->Current=flow->TextureRHI;rt->Noise=field->TextureRHI;rt->Weather=volume->TextureRHI;}
   });
  }
  float exposure=.884f+.183f*band(5.84f,7.87f,8.7f,10.74f,t)+.255f*band(12.01f,15.6f,19.96f,20.91f,t)+.762f*band(23.31f,24.69f,29.93f,32.53f,t);
  Eye->GetCameraComponent()->PostProcessSettings.AutoExposureBias=log2f(exposure);
- Upload(Birds,avian::flock(float(Time)));
- Upload(Wings,avian::wings(float(Time)));
+ const float flockTime=t+Pilot->FlockOffset;
+ Upload(Birds,avian::flock(flockTime));
+ Upload(Wings,Pilot->Wings(t));
  Wings->SetWorldTransform(Eye->GetActorTransform());
  for(int i=0;i<gullCount;i++){
-  V a=bird(t,i).pos;
+  V a=bird(flockTime,i).pos;
   Surfaces[0]->SetVectorParameterValue(FName(*FString::Printf(TEXT("Shadow%d"),i)),FLinearColor(a.x-.06f*a.y/.453f,a.z-a.y/.453f,0,1));
  }
- for(auto m:Surfaces)m->SetScalarParameterValue(TEXT("Seconds"),Time);
+ for(auto m:Surfaces)m->SetScalarParameterValue(TEXT("Seconds"),flowTime);
 }
 void AFalconMode::Tick(float Delta){
  Super::Tick(Delta);
@@ -450,28 +493,63 @@ void AFalconMode::Tick(float Delta){
   return;
  }
  bool seek=Frame==36;
- if(pc->WasInputKeyJustPressed(EKeys::SpaceBar)){Hold=!Hold;if(Sound)Sound->SetPaused(Hold);}
+ if(pc->WasInputKeyJustPressed(EKeys::B))ShowBounds=!ShowBounds;
+ if(pc->WasInputKeyJustPressed(EKeys::SpaceBar)){Hold=!Hold;if(Sound)Sound->SetPaused(Hold);if(Mix)Mix->Pause(Hold);}
  if(pc->WasInputKeyJustPressed(EKeys::R)){Time=0;seek=true;}
  for(auto key:{EKeys::Left,EKeys::Right})if(pc->WasInputKeyJustPressed(key)){Time=FMath::Clamp(Time+(key==EKeys::Left?-1:1),0.,36.999);seek=true;}
- if(!Hold&&!seek)Time+=Step>0?Step:Delta;
+ if(Mix){
+  const FKey keys[]={EKeys::Zero,EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four};
+  for(int i=0;i<5;++i)if(pc->WasInputKeyJustPressed(keys[i]))Mix->Solo(i);
+ }
+ if(!Hold&&!seek){
+  if((Step>0&&!BoundaryDemo&&!Film) || Sound)Time+=Step>0?Step:Delta;
+  else{
+   FFalconInput input;
+   input.Throttle=float(pc->IsInputKeyDown(EKeys::W))-float(pc->IsInputKeyDown(EKeys::S));
+   input.Steer=float(pc->IsInputKeyDown(EKeys::D))-float(pc->IsInputKeyDown(EKeys::A));
+   input.Climb=float(pc->IsInputKeyDown(EKeys::Up))-float(pc->IsInputKeyDown(EKeys::Down));
+   input.Stroke=pc->IsInputKeyDown(EKeys::F)||pc->WasInputKeyJustPressed(EKeys::F);
+   const float dt=Step>0?float(Step):Delta;
+   DemoTime+=dt;
+   if(BoundaryDemo)input=FFalconInput::Boundary(float(DemoTime));
+   else if(DemoControls)input=FFalconInput::Demo(float(Time));
+   const int hits=Pilot->Hits;
+   const int heading=Pilot->Direction;
+   Pilot->Advance(Time,dt,input,Film.IsValid()||FParse::Param(FCommandLine::Get(),TEXT("FlightOnce")));
+   if(hits!=Pilot->Hits||heading!=Pilot->Direction)
+    UE_LOG(LogTemp,Display,TEXT("FalconBox face=%d hits=%d heading=%d t=%.3f side=%.3f height=%.3f"),
+     Pilot->Face,Pilot->Hits,Pilot->Direction,Time,Pilot->Side,Pilot->Height);
+  }
+ }
  static const int32 captureLimit=[](){int32 n=0;FParse::Value(FCommandLine::Get(),TEXT("FlightFrames="),n);return n;}();
- if(Time>=37-1.e-7||(Step>0&&captureLimit>0&&Frame-36>=captureLimit)){
+ const bool single=FParse::Param(FCommandLine::Get(),TEXT("FlightOnce"));
+ if(((Step>0||Sound||single)&&Time>=37-1.e-7)||(Step>0&&captureLimit>0&&Frame-36>=captureLimit)
+    ||(BoundaryDemo&&Step<=0&&DemoTime>=6.0&&single)){
+  if(Film){UGameViewportClient::OnScreenshotCaptured().Remove(Capture);Film.Reset();}
   if(Output){
    UGameViewportClient::OnScreenshotCaptured().Remove(Capture);
    Output->Close();
    Output.Reset();
   }
   UE_LOG(LogTemp,Display,TEXT("Peregrine complete %d frames"),Frame-36);
-  if(Step>0||FParse::Param(FCommandLine::Get(),TEXT("FlightOnce"))){FPlatformMisc::RequestExit(false);return;}
+  if(Step>0||FParse::Param(FCommandLine::Get(),TEXT("FlightOnce"))){
+   if(Mix)Mix->Finish();
+   FPlatformMisc::RequestExit(false);return;
+  }
   Time=0;seek=true;
  }
+ if(seek){*Pilot=FFalconPilot{};DemoTime=0;}
  if(seek&&Sound&&Step<=0){Sound->Play(Time);Sound->SetPaused(Hold);}
- if(!Hold||seek)Pose();
+ if(!Hold||seek){
+  Pose();
+  if(Mix)Mix->Update(*Pilot,float(Time),Delta,seek);
+ }
  if(Step>0)FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Flight%05d.png"),Frame-36),false,false);
 }
 
 
 void AFalconMode::WriteFrame(int32 Width,int32 Height,const TArray<FColor>& Pixels){
+ if(Film)Film->Write(Width,Height,Pixels,BoundaryDemo);
  if(Output&&Pixels.Num()==Width*Height)Output->Serialize(const_cast<FColor*>(Pixels.GetData()),Pixels.Num()*sizeof(FColor));
 }
 #include "Engine/VolumeTexture.h"
@@ -560,6 +638,10 @@ UTexture* AFalconMode::BakeField(bool Volume){
 }
 
 void AFalconMode::EndPlay(const EEndPlayReason::Type Reason){
+ if(Capture.IsValid())UGameViewportClient::OnScreenshotCaptured().Remove(Capture);
+ Film.Reset();
+ Mix.Reset();
+ if(Sound)Sound->Stop();
  if(auto* renderer=FModuleManager::GetModulePtr<IRendererModule>(TEXT("Renderer")))
   renderer->RemovePostOpaqueRenderDelegate(ResolutionProbe);
  if(Trace){FlushRenderingCommands();Trace.Reset();}

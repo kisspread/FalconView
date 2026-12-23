@@ -1,0 +1,61 @@
+sound falcon.whitewater
+# Spreading foam and droplets at the surface. A separate fixed cascade in world space.
+preview 6 s
+clock 100 Hz
+seed 70878 mulberry32
+input river range 0 1 default 0
+input spray range 0 1 default 0
+input torrent range 0 1 default 0
+input direction range -1 1 default 0
+input drift range -1 1 default 0
+audition {
+  river=.54
+  spray=.6*max(0,sin(3*time))
+  torrent=clamp(1-(time-3)^2,0,1)
+  direction=-.75
+}
+resources {
+  fine=buffer.white(3.23s)
+  foam=buffer.pink(4.92s)
+  pool=buffer.brown_loop(4.61s,random=mulberry32,crossfadeFrames=4096,step=.025,level=3.5)
+}
+bus run {
+  sum=gain() -> out=compressor(thresholdDb=-10,kneeDb=7,ratio=6,attackSeconds=.002,releaseSeconds=.14)
+  noise(buffer=foam,offset=.6) -> channel=bandpass(cutoffHz=591,q=.82) -> wash=gain(level=0) -> stream=pan(position=0) -> sum
+  noise(buffer=fine) -> bandpass(cutoffHz=4200,q=.72) -> foamCap=gain(level=0) -> stream
+  noise(buffer=foam,offset=2.8,playbackRate=1.25) -> curl=bandpass(cutoffHz=1620,q=1.02) -> crest=gain(level=0) -> stream
+  noise(buffer=pool) -> highpass(cutoffHz=49,q=.67) -> lowpass(cutoffHz=266,q=.77) -> base=gain(level=0) -> wall=pan(position=0) -> sum
+  noise(buffer=foam,offset=1.59) -> bandpass(cutoffHz=805,q=.66) -> veil=gain(level=0) -> wall
+  noise(buffer=fine,offset=2.08,playbackRate=.81) -> bandpass(cutoffHz=3370,q=.76) -> mist=gain(level=0) -> wall
+}
+voice bead[5] {
+  rush=noise(buffer=fine) -> body=bandpass(cutoffHz=2300,q=4) -> amp=gain(level=0) -> spot=pan(position=0) -> run.sum
+}
+memory { surge=1; swell=1; slot=0; force=0; pitch=0 }
+start { all bead }
+state idle { tick mix }
+rule mix {
+  surge=.59*surge+rand(.07,.75)
+  swell=.94*swell+rand(.007,.113)
+  run.channel:cutoffHz=target(420+290*swell,.046) at now
+  run.wash:level=target(.47*river*swell,.061) at now
+  run.foamCap:level=target((.071*river+.092*spray)*surge,.022) at now
+  run.curl:cutoffHz=target(1100+1430*surge,.023) at now
+  run.crest:level=target(.36*spray*swell,.026) at now
+  run.stream:position=target(drift,.042) at now
+  run.base:level=target(.73*torrent*swell,.048) at now
+  run.veil:level=target(.68*torrent,.041) at now
+  run.mist:level=target(.19*torrent*surge,.032) at now
+  run.wall:position=target(direction,.038) at now
+  if rand(0,1)<.41*spray then sprayOff
+}
+rule sprayOff {
+  force=rand(.12,.49)*spray
+  pitch=rand(1250,5600)
+  bead[slot].spot:position=rand(-.87,.87) at now
+  bead[slot].body:cutoffHz=keyexp(0,pitch,.027,pitch*1.31) at now
+  bead[slot].amp:level=line(0,0,.0013,force) at now
+  bead[slot].amp:level=target(0,.007) at now+.0013
+  slot=wrap(slot+1,5)
+}
+output run.out

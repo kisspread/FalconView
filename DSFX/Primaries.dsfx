@@ -1,0 +1,53 @@
+sound falcon.primaries
+# Wing motion is signed. Air catches on the downbeat and spills past the
+# outer primaries on recovery. Each ear has its own feather bed.
+preview 5 s
+clock 100 Hz
+seed 208419 mulberry32
+input down range 0 1 default 0
+input up range 0 1 default 0
+input fanL range 0 1 default 0
+input fanR range 0 1 default 0
+input sweep range 0 1 default 0
+input draft range 0 1 default 0
+audition {
+  down=max(0,sin(time*13))^2
+  up=max(0,-sin(time*13))^2
+  fanL=.73
+  fanR=.36
+  sweep=max(0,1-max(time-2,2-time)*5)
+  draft=.38
+}
+resources {
+  air=buffer.brown_loop(3.83s,random=mulberry32,crossfadeFrames=2048,step=.02,level=3.6)
+  barb=buffer.pink(3.57s)
+  tips=buffer.white(2.33s)
+}
+bus wing {
+  sum=gain() -> out=compressor(thresholdDb=-9,kneeDb=5,ratio=6,attackSeconds=.0019,releaseSeconds=.1)
+  noise(buffer=air) -> highpass(cutoffHz=48,q=.69) -> palm=bandpass(cutoffHz=141,q=.85) -> thud=gain(level=0) -> sum
+  noise(buffer=barb,offset=.25) -> flex=bandpass(cutoffHz=490,q=1.2) -> silk=gain(level=0) -> sum
+  noise(buffer=barb,offset=1.39,playbackRate=1.36) -> bandpass(cutoffHz=1070,q=.93) -> port=gain(level=0) -> pan(position=-.8) -> sum
+  noise(buffer=barb,offset=2.41,playbackRate=.83) -> bandpass(cutoffHz=1120,q=.94) -> starboard=gain(level=0) -> pan(position=.8) -> sum
+  noise(buffer=tips) -> rim=bandpass(cutoffHz=4300,q=1.36) -> fringe=gain(level=0) -> sum
+  noise(buffer=barb,offset=.61) -> bandpass(cutoffHz=2380,q=2.5) -> vane=gain(level=0) -> sum
+}
+memory { flutter=1; flare=0; drag=0; fan=0; force=0 }
+state idle { tick mix }
+rule mix {
+  flutter=.34*flutter+rand(.04,1.28)
+  force=down^1.36
+  flare=max(0,down-drag)
+  drag=.78*drag+.22*down
+  fan=.5*(fanL+fanR)
+  wing.palm:cutoffHz=target(112+154*flare+62*up+104*sweep,.018) at now
+  wing.thud:level=target(1.02*force+.135*up+.63*sweep,.013) at now
+  wing.flex:cutoffHz=target(370+486*flare+346*up+112*sweep,.018) at now
+  wing.silk:level=target(.59*force+.124*up+.48*sweep,.01) at now
+  wing.port:level=target((.058+.17*draft+.24*down+.16*up)*fanL*(.57+.43*flutter),.024) at now
+  wing.starboard:level=target((.058+.17*draft+.24*down+.16*up)*fanR*(1.43-.43*flutter),.023) at now
+  wing.rim:cutoffHz=target(3660+2300*up+1350*flutter,.012) at now
+  wing.fringe:level=target((.023*drag+.024*up+.035*sweep+.009*fan)*flutter,.007) at now
+  wing.vane:level=target((.14*flare+.081*up+.16*sweep+.038*fan)*flutter,.008) at now
+}
+output wing.out

@@ -6,7 +6,7 @@ public class FalconView : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PrivateDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "InputCore",
-            "ProceduralMeshComponent", "MeshConversion","MeshDescription","StaticMeshDescription","SlateCore","ApplicationCore","RHI", "RenderCore", "Renderer" });
+            "DreamSFXRuntime", "DreamSFXCore", "ProceduralMeshComponent", "MeshConversion","MeshDescription","StaticMeshDescription","SlateCore","ApplicationCore","RHI", "RenderCore", "Renderer" });
         if (Target.bBuildEditor)
         {
             PrivateDependencyModuleNames.AddRange(new[] { "UnrealEd", "AssetRegistry" });
