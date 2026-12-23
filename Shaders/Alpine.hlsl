@@ -1,0 +1,21 @@
+// Preserve landColor's erosion, snow and vegetation masks. Sample across all three axes.
+float4 a=stoneField.read3(FieldTex,FieldTexSampler,p*.053,w);
+float4 b=stoneField.read3(FieldTex,FieldTexSampler,p*.4,w);
+float4 c=stoneField.read3(FieldTex,FieldTexSampler,p*2.47,w);
+float4 d=stoneField.read3(FieldTex,FieldTexSampler,p*14.9,w);
+float4 ledge=stoneField.read3(FieldTex,FieldTexSampler,p*float3(.064,.145,.064)+.33*a.gbr,w);
+float k=dot(float4(a.g,b.g,c.g,d.g)-.5,float4(1,.68,.41,.3));
+float3 N=normalize(geo+float3(b.r-c.b,b.b-d.g,c.r-b.g)*(.39+.23*smoothstep(3200,40,range)));
+float3 stone=lerp(float3(.084,.083,.08),float3(.39,.354,.294),saturate(.41+k));
+stone*=.75+.44*c.b-.24*smoothstep(.4,.65,abs(ledge.g*2-1));
+stone*=.52+.48*smoothstep(0,.12,a.a+.052*(b.g-.5));
+float ridge=smoothstep(.68,.16,abs(geo.y));
+float cleft=1-smoothstep(.01,.105,ledge.a+.075*(b.g-.5));
+stone*=1+ridge*(.46*(ledge.g-.5)-.36*cleft+.23*(a.b-.31));
+float snow=smoothstep(540,955,p.y+119*k+67*a.r+139*(Tint.r-.5));
+snow*=smoothstep(.96-.55*snow,1.15-.5*snow,N.y+k*.31);
+float grass=smoothstep(.5,.8,N.y+k*.31)*smoothstep(575,376,p.y)*smoothstep(1,11,p.y);
+float3 moss=lerp(float3(.037,.064,.022),float3(.215,.229,.071),saturate(.46+1.5*k));
+float3 ground=lerp(stone,moss,grass)*(.5+.5*smoothstep(.4,1.9,p.y));
+float occlusion=lerp(Tint.g*Tint.g,.83,ridge*.51);
+return lerp(ground,float3(.835,.89,.94),snow)*occlusion*lerp(.52,1.,smoothstep(0,560,p.y));

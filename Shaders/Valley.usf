@@ -1,0 +1,167 @@
+// DXR 1.1 inline ray queries run after lighting and before the cloud layer.
+// Original coordinates are (right, up, forward) metres. TLAS uses translated UE cm.
+#include "/Engine/Private/Common.ush"
+RaytracingAccelerationStructure ValleyTLAS;
+Texture2D<float4> BaseColorRT;
+Texture2D<float4> NormalRT;
+Texture2D<float4> NoiseData;
+Texture2D<float4> FlowData;
+Texture2D<float> DeviceDepth;
+Texture3D<float4> Clouds;
+SamplerState RepeatLinear;
+SamplerState ClampLinear;
+RWTexture2D<float4> ResultRT;
+RWStructuredBuffer<uint> Statistics;
+int2 PixelOffset;
+int2 Dimensions;
+float4x4 InverseClip;
+float4x4 WorldToClip;
+float3 EyeMeters;
+float FlightTime;
+uint Collect;
+float3 ShutterTravel;
+uint CinemaQuality;
+static const float3 up=float3(0,1,0);
+float sq(float v){return v*v;}
+float p5(float v){return sq(sq(v))*v;}
+float sstep(float a,float b,float x){float v=saturate((x-a)/(b-a));return v*v*(3-2*v);}
+float window(float a,float b,float c,float d,float x){return sstep(a,b,x)*sstep(d,c,x);}
+float2 rot(float2 a,float c=.8,float s=.6){return float2(c*a.x-s*a.y,s*a.x+c*a.y);}
+float2 projectRock(float3 p){return float2(p.x+.719*p.z,p.y+.29*p.z-.143*p.x);}
+float rnd(uint x){x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;x^=x>>16;return float(x>>8)/16777216.;}
+float3 rand3(uint x){return float3(rnd(x),rnd(x+0x49281u),rnd(x+0xa873c3bu));}
+float4 detailField(float2 p){return NoiseData.SampleLevel(RepeatLinear,p/32.,0);}
+float fieldNoise(float2 p){return 2*NoiseData.SampleLevel(RepeatLinear,p/256.,0).r-1;}
+float fbmField(float2 p){return 2*detailField(p).g-1;}
+float4 cloudTex(float3 p){return Clouds.SampleLevel(RepeatLinear,p,0);}
+
+RayDesc makeRay(float3 p,float3 d,float a,float b){
+ RayDesc r;
+ r.Origin=(p.zxy-EyeMeters)*100;
+ r.Direction=d.zxy;
+ r.TMin=a*100;r.TMax=b*100;
+ return r;
+}
+float traceRange(float3 p,float3 d,float a,float b){
+ RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
+ q.TraceRayInline(ValleyTLAS,0,255,makeRay(p,d,a,b));
+ q.Proceed();
+ return q.CommittedStatus()==COMMITTED_TRIANGLE_HIT?q.CommittedRayT()*.01:50000.;
+}
+bool blocked(float3 p,float3 d,float a,float b){
+ RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
+ q.TraceRayInline(ValleyTLAS,0,255,makeRay(p,d,a,b));
+ q.Proceed();
+ return q.CommittedStatus()==COMMITTED_TRIANGLE_HIT;
+}
+#include "/FalconView/Cascade.ush"
+
+// Reuse the already shaded surface only where the ray hit agrees with visible depth.
+// For hidden faces approximate albedo, then trace the sun from the hit point.
+float3 reflectedLight(float3 pointM,float3 reflected,float3 lightDir,float rayLength){
+ float4 clip=mul(float4((pointM.zxy-EyeMeters)*100,1),WorldToClip);
+ float2 uv=clip.xy/max(.001,clip.w)*float2(.5,-.5)+.5;
+ if(clip.w>0&&all(uv>0)&&all(uv<1)){
+  int2 at=PixelOffset+int2(uv*Dimensions);
+  float depth=DeviceDepth[at];
+  if(abs(depth*clip.w-clip.z)<.022*clip.z&&pointM.y>.03){
+   return BaseColorRT[at].rgb*View.OneOverPreExposure;
+  }
+ }
+ float vegetation=sstep(3,12,pointM.y)*sstep(520,320,pointM.y)*(1-window(306,393,654,780,pointM.z));
+ float3 albedo=lerp(float3(.143,.145,.152),float3(.042,.08,.032),vegetation);
+ float grain=.78+.28*fbmField(projectRock(pointM)*.35);
+ bool shadow=blocked(pointM-reflected*.055,lightDir,.015,3900.);
+ return albedo*grain*(dome*.78+solar*(shadow?.015:.35));
+}
+#include "/FalconView/Water.ush"
+#include "/FalconView/Shafts.ush"
+
+float3 valleyLight(float3 c,float3 p,float3 n,float3 rd,float distanceM,float3 sun,uint seed){
+ // Integrate local visibility around the normal as in matter.metal.
+ float fraction=sstep(450.,22.,distanceM);
+ float3 hemisphere=normalize(n+normalize(rand3(seed)*2-1+.0001));
+ float3 origin=p+n*.026;
+ float ao=traceRange(origin,hemisphere,.015,15.5);
+ if(ao<15.5&&Collect!=0)InterlockedAdd(Statistics[4],1);
+ float obscurance=sstep(15.5,.0,ao)*fraction;
+ c*=1-.28*obscurance;
+ float altitude=saturate(.53+.47*n.y);
+ float canyon=window(235,383,694,840,p.z);
+ // Local indirect lighting. Query the sun at the first diffuse hit.
+ float3 bounce=lerp(float3(.009,.013,.021),float3(.012,.019,.029),canyon);
+ if(ao<15.5 && distanceM<160 && CinemaQuality){
+  float3 q=origin+hemisphere*max(.0,ao-.041);
+  if(!blocked(q,sun,.016,1500.)){
+   float3 reflected=reflectedLight(q,hemisphere,sun,ao);
+   c+=min(.23,reflected)*.073*(1-ao/15.5);
+  }
+ }
+ // Back scattering through the needles, gated by a ray into the canopy.
+ float leaves=sstep(.002,.022,c.g-c.r)*sstep(.001,.014,c.g-c.b)*sstep(1.,6.,p.y)*sstep(510.,335.,p.y);
+ if(leaves>0){
+  float back=sq(saturate(dot(sun,rd)));
+  float key=.72*abs(dot(n,sun))+.29+.65*back;
+  bool visible=!blocked(p+sun*.032,sun,.009,3900.);
+  c+=leaves*(float3(.009,.013,.003)+float3(.029,.046,.009)*solar*key*(visible?1:.08));
+ }
+ c+=bounce*(.36+.64*altitude)*(1-.81*obscurance)*sstep(0,3,distanceM);
+ // A short reflected lobe on wet granite.
+ float wet=sstep(2.3,.18,p.y)*sstep(86,12,distanceM);
+ if(wet>.001){
+  float glint=pow(saturate(dot(normalize(sun-rd),n)),88.);
+  if(glint>.005&&!blocked(origin,sun,.013,4800.))c+=solar*wet*.39*glint;
+  c+=.15*dome*wet*sq(1-saturate(dot(-rd,n)));
+ }
+ return c;
+}
+
+[numthreads(8,8,1)]
+void ValleyCS(uint3 id:SV_DispatchThreadID){
+ if(any(id.xy>=uint2(Dimensions)))return;
+ int2 px=PixelOffset+int2(id.xy);
+ float4 source=BaseColorRT[px];
+ float2 ndc=(float2(id.xy)+.5)/Dimensions*float2(2,-2)+float2(-1,1);
+ float4 tr=mul(float4(ndc,DeviceDepth[px],1),InverseClip);
+ float3 delta=tr.xyz*.01/max(1.e-9,tr.w);
+ float distanceM=length(delta);
+ float3 rd=normalize(delta.yzx);
+ float3 eye=EyeMeters.yzx;
+ float3 p=eye+rd*distanceM;
+ float3 sun=normalize(float3(.06,.453,1));
+ float3 col=source.rgb*View.OneOverPreExposure;
+ uint seed=id.x+id.y*98431u+uint(max(FlightTime,0.)*60)*39817u;
+ if(distanceM>.75){
+  bool liquid=false;
+  if(rd.y<-.00003 && p.y<.48){
+   float water=waterTrace(eye,rd,distanceM+.005,FlightTime);
+   if(water<=distanceM+.01){
+    liquid=true;
+    distanceM=water;
+    col=shadeWater(eye,rd,sun,water,FlightTime,seed);
+    // A second subpixel ray reduces aliasing in the moving reflected highlights.
+    if(CinemaQuality && distanceM<320.){
+     float2 jitter=(rand2(seed+893)-.5)*float2(1.7,1.7)/Dimensions;
+     float3 ray2=normalize(mul(float4(ndc+jitter,.5,1),InverseClip).xyz.yzx);
+     float d2=waterTrace(eye,ray2,water+1.5,FlightTime);
+     if(d2<water+1.5)col=lerp(col,shadeWater(eye,ray2,sun,d2,FlightTime,seed+127),.5);
+    }
+   }
+  }
+  if(!liquid&&distanceM<450){
+   float3 n=normalize(NormalRT[px].rgb.yzx*2-1);
+   if(dot(n,rd)>0)n=-n;
+   col=valleyLight(col,p,n,rd,distanceM,sun,seed);
+  }
+  float xi=frac(.06711056*id.x+.00583715*id.y);
+  xi=frac(52.982*xi+.618034*floor(FlightTime*60));
+  if(distanceM<37800)
+   col=atmosphere(col,eye,rd,distanceM,sun,FlightTime,xi);
+  if(FlightTime>14&&FlightTime<28.4)
+   col=cascade(eye,rd,distanceM,FlightTime,col,rnd(seed+779),false);
+  col=overcast(eye,rd,sun,FlightTime,distanceM,col,.25+.5*xi,int(CinemaQuality));
+  if((FlightTime>10.2&&FlightTime<16.9)||(FlightTime>20.32&&FlightTime<29.3))
+   col=droplets(eye,rd,ShutterTravel,sun,FlightTime,distanceM,col,FlightTime<18);
+ }
+ ResultRT[px]=float4(max(0,col)*View.PreExposure,source.a);
+}

@@ -1,0 +1,153 @@
+// Port of water.metal through shadeWater. Hardware queries use the UE scene.
+float channelX(float z) {
+    return 30*(1-cos(max(z,0.f)*.0112f))+6.5f*sin(z*.015f)-56*sstep(225,475,z)
+        +100*sstep(660,1180,z)-55*sstep(-50,-385,z)+28*sstep(-90,-190,z);
+}
+float4 current(float2 xz) {
+    float4 w=FlowData.SampleLevel(ClampLinear,(xz+float2(128,430))/float2(256,1280),0);
+    if(abs(xz.y-pool.y)<14.f) {
+        float2 diff=(xz-pool)*float2(.214f,.152f);
+        float foam=sstep(1.87f,.52f,length(diff));
+        w.rg=max(w.rg,float2(foam,1.12f*foam));
+    }
+    return w;
+}
+float2 drift(float2 xz,float t){
+    float x=xz.x-channelX(xz.y);
+    return float2(x,xz.y-2.57f*t);
+}
+// Fluid displacement, in metres. The flowing waves meet standing waves at the rocks.
+float wave(float2 xz,float t) {
+    float2 q=drift(xz,t);
+    float4 w=current(xz);
+    float swell=fieldNoise(q*float2(.34f,.68f)+float2(.3f,-.09f)*t);
+    float crossWind=fieldNoise(rot(q,.82f,-.573f)*1.08f+float2(.417f,.31f)*t);
+    float crests=fbmField(q*float2(.91f,1.91f)+.3f*crossWind);
+    float roll=fbmField(rot(q*.17f)+.171f*t);
+    float base=.052f*swell+.021f*crossWind+.016f*crests+.061f*roll;
+    float eddy=fieldNoise(q*float2(1.17f,1.62f)+.45f*float2(crests,swell));
+    float h=.099f*w.g+w.r*(.183f*crossWind+.112f*crests+.085f*eddy);
+    return base+h;
+}
+float waterTrace(float3 o,float3 rd,float maxD,float t){
+    if(rd.y>-.00003f)return 50000;
+    float inv=-1.f/rd.y,plane=o.y*inv;
+    if((o.y-.45f)*inv>maxD)return 50000;
+    if(o.y>64.f||plane>550.f)return plane;
+    float start=max(.01f,(o.y-.37f)*inv);
+    float end=min(maxD,plane+.43f*inv);
+    float last=start;
+    [loop] for(int k=0;k<42;k++) {
+        float3 p=o+rd*start;
+        float h=wave(p.xz,t);
+        float d=p.y-h;
+        if(d<.0006f){
+            if(d>0||k==0)return start;
+            float lo=last,hi=start;
+            for(int j=0;j<4;j++){
+                float mid=.5f*(lo+hi);
+                float3 a=o+mid*rd;
+                if(a.y>wave(a.xz,t))lo=mid;else hi=mid;
+            }
+            return lerp(lo,hi,.5f);
+        }
+        if(start>=end)return 50000;
+        float w=current(p.xz).x;
+        last=start;
+        start=min(end,start+clamp(d/(.25f-rd.y+w*.84f),.003f,.71f+plane*.023f));
+
+    }
+    return plane;
+}
+float3 waveNormal(float2 xz,float t,float dist,float energy){
+    float h=clamp(dist*.00047f,.012f,.119f);
+    float2 l=float2(h,0);
+    float2 slope=float2(
+        wave(xz+l,t)-wave(xz-l,t),
+        wave(xz+l.yx,t)-wave(xz-l.yx,t))/(2*h);
+    float2 q=drift(xz,t);
+    float2 fine=detailField(rot(q*float2(5.1f,7.3f))+.14f*t).rg-.5f;
+    fine+=.73f*(detailField(rot(q*18.f,.67f,-.74f)-.56f*t).br-.5f);
+    slope+=fine*(.132f+.43f*energy)*sstep(250,13,dist);
+    return normalize(float3(-slope.x,1,-slope.y));
+}
+float3 waterSky(float3 p,float3 r,float3 sun,float t){
+    float3 sky=skyColor(r,sun,t,true);
+    float mu=saturate(dot(r,sun));
+    float3 pt=p+r*(489.f/max(.045f,r.y));
+    float cover=cloudMass(pt,t,1)+.7f*cloudMass(pt+r*109.f,t,1);
+    float3 base=lerp(float3(.49f,.6f,.73f),float3(1.2f,1.03f,.86f),p5(mu));
+    return lerp(sky,base,saturate(23*cover)*.84f)+solar*3.5f*pow(mu,1468.f);
+}
+float3 shadeWater(float3 o,float3 rd,float3 sun,float range,float t,uint seed){
+    float3 p=o+rd*range;
+    float2 xz=p.xz,q=drift(xz,t);
+    float4 w=current(xz);
+    float3 n=waveNormal(xz,t,range,w.x);
+    float3 refl=reflect(rd,n);
+    float ndv=saturate(dot(-rd,n));
+    float F=.039f+.961f*p5(1.f-ndv);
+    float3 sunRay=normalize(sun+.009f*(rand3(seed+1781)-.5f));
+    float lit=blocked(p+up*.056f,sunRay,.02f,8600)?0.f:1.f;
+    if(Collect!=0){InterlockedAdd(Statistics[0],1);if(lit<.5)InterlockedAdd(Statistics[3],1);}
+    float3 incident=float3(.17f,.267f,.384f)+lit*.81f*solar;
+    float3 transmit=refract(rd,n,.7504f);
+    if(transmit.y>-.15f)transmit=refract(rd,up,.7504f);
+    float bed=traceRange(p,transmit,.002f,14.7f);
+    float depth=min(14.7f,bed);
+    float3 absorption=exp(-depth*float3(.94f,.389f,.342f));
+    float variation=fbmField(q*float2(.13f,.057f))*.19f+fbmField(xz*.034f)*.22f;
+    float3 deep=float3(.006f,.087f,.088f)*(1+variation*2.6f)*(.39f+.87f*lit)*(.93f-.62f*n.z);
+    deep+=float3(.009f,.068f,.024f)*saturate(.6f+.37f*variation)*exp(-.178f*depth)*(.6f+.4f*lit);
+    float3 bath=deep;
+    if(bed<14.7) {
+        float3 bottom=p+depth*transmit;
+        if(Collect!=0)InterlockedAdd(Statistics[2],1);
+        float2 plane=projectRock(bottom);
+        float4 pebbles=detailField(plane*2.1f);
+        float4 grit=detailField(plane*12.23f);
+        float network=detailField(plane*2.42f+.31f*grit.rg+t*.19f).a;
+        float caustic=(1-sstep(.015f,.09f,network))*.59f;
+        float sunThrough=(.92f+caustic)*saturate(.64f+.34f*saturate(-transmit.y));
+        float3 pebble=lerp(float3(.039f,.042f,.035f),float3(.23f,.214f,.151f),saturate(1.15f*grit.g+.21f*pebbles.r));
+        pebble*=saturate(pebbles.a*1.49f+.57f)*(.49f+.51f*grit.r);
+        bath=lerp(deep,pebble*incident*sunThrough,absorption);
+    }
+    // A grazing reflection can strike another wave before leaving the river.
+    // Fold these micro-facets toward the horizon to avoid reflecting the river bed.
+    refl=normalize(float3(refl.x,abs(refl.y)+.003f,refl.z));
+    float3 mirrorOrigin=float3(xz.x,max(.029f,p.y+.015f),xz.y);
+    float hit=traceRange(mirrorOrigin,refl,.008f,13400);
+    float3 mirror;
+    if(hit<13400) {
+        if(Collect!=0)InterlockedAdd(Statistics[1],1);
+        mirror=reflectedLight(mirrorOrigin+refl*hit,refl,sun,hit);
+        mirror=air(mirror,mirrorOrigin,refl,hit,sun);
+    } else {
+        mirror=waterSky(p,refl,sun,t);
+    }
+    if(t>19.2f&&t<27.95f)mirror=cascade(mirrorOrigin,refl,hit>=13400?900.f:hit,t,mirror,rnd(seed+301),true);
+    float highlight=pow(saturate(dot(refl,sun)),2100.f);
+    mirror+=solar*highlight*lit*4.6f;
+    float3 water=lerp(bath,mirror,min(.975f,F));
+    float2 uv=q+float2(.327f,.15f)*fbmField(q*.85f);
+    float4 web=detailField(uv*float2(1.4f,.71f));
+    float4 spume=detailField(uv*float2(7.31f,4.87f)+.663f*web.gb+t*.132f);
+    float patches=fbmField(uv*float2(.27f,.178f)+web.br*.26f);
+    float contact=sstep(.27f,.048f,depth)*sstep(-.12f,.37f,w.r+.18f);
+    float2 swirls=float2(fbmField(uv*.61f),fbmField(uv*.53f+3.f));
+    float4 flow=current(xz+.47f*swirls+.79f*(web.rg-.5f)+.9f*float2(patches,swirls.x));
+    float froth=.29f*w.g+.71f*flow.g;
+    float energy=.48f*w.r+.52f*flow.r;
+    float potential=froth*.57f+energy*(.225f+.29f*patches)+.34f*contact;
+    potential+=energy*(p.y*.91f+.35f*(1-n.y))+.13f*patches;
+    float bubbles=.61f*web.g+.51f*spume.g+.19f*spume.r+.19f*web.a;
+    float foam=sstep(.954f,1.443f,bubbles+potential);
+    foam*=sstep(.053f,.386f,potential+.17f*web.a);
+    float flecks=detailField(rot(uv*18.f)).r;
+    foam+=sstep(.71f,.87f,flecks)*sstep(.078f,.67f,froth+.11f*web.g)*.71f;
+    float3 spray=(float3(.32f,.405f,.515f)+lit*solar*.49f)*(.52f+.45f*spume.g+.21f*web.g)*(.67f+.31f*n.y);
+    water=lerp(water,water*float3(1.36f,1.32f,1.21f)+float3(.017f,.054f,.048f),saturate(energy*.7f));
+    water=lerp(water,spray,saturate(foam));
+    return water;
+}

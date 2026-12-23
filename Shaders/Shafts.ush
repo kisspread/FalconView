@@ -1,0 +1,170 @@
+// From weather.metal and water.metal. See README for sampling changes.
+float transSun(float3 p,float3 sun,float time) {
+    if(p.y>706.f)return 1;
+    float d=max((350.f-p.y)/sun.y,0.f),tot=(704.f-max(350.f,p.y))/sun.y;
+    float optical=0;
+    [loop] for(int j=0;j<7;j++){
+        float k=d+tot*(float(j)+.5f)/7;
+        optical+=cloudMass(p+sun*k,time,1)*tot/7;
+    }
+    return .16f+.84f*exp(-.79f*optical);
+}
+float cloudLight(float3 p,float3 sun,float t,float scale){
+    float tau=0;
+    float step=CinemaQuality?5:8;
+    [loop] for(int k=0;k<(CinemaQuality?8:5);k++){
+        if(p.y>777)break;
+        tau+=cloudMass(p+sun*(.5f*step),t,.65f+.35f*scale)*step;
+        p+=sun*step;
+        step*=1.61f;
+    }
+    return tau;
+}
+float phaseHG(float g,float cosT){float q=1+g*g-2*g*cosT;return (1-g*g)/(q*sqrt(q));}
+float3 overcast(float3 o,float3 rd,float3 sun,float t,float maxDist,float3 behind,float jitter,int quality) {
+    float k=1/(abs(rd.y)>.0001f?rd.y:.0001f);
+    float a=(333.f-o.y)*k,b=(777.f-o.y)*k;
+    float lo=max(.04f,min(a,b)),hi=min(min(maxDist,14500.f),max(a,b));
+    if(hi<=lo)return behind;
+    float d=lo;
+    float mu=dot(rd,sun);
+    float hg=.255f*phaseHG(.73f,mu)+.40f*phaseHG(.39f,mu)+.345f*phaseHG(-.2f,mu);
+    float3 sum=0;
+    float transmit=1;
+    int maxSteps=quality>0?232:132;
+    [loop] for(int i=0;i<maxSteps && d<hi && transmit>.006f;i++) {
+        float step=clamp(1.80f+.0103f*d,2.2f,39.f)*(quality>0?1.01f:1.61f);
+        step=min(step,hi-d);
+        float depth=d+jitter*step;
+        float3 p=o+rd*depth;
+        d+=step;
+        float detail=sstep(350,2200,depth);
+        float mass=cloudMass(p,t,detail);
+        if(mass<.000025f)continue;
+        float tau=cloudLight(p,sun,t,detail);
+        float lighting=sstep(340,655,p.y);
+        float powder=.53f+.47f*(1-exp(-mass*93.f));
+        float multi=.35f*exp(-.37f*tau)+.117f*exp(-.095f*tau);
+        float direct=.985f*hg*exp(-.986f*tau);
+        float3 sky=float3(.201f,.33f,.605f)*(.132f+.45f*lighting+.19f*exp(-.49f*tau));
+        float3 color=sky+solar*(.646f*direct+multi)*powder;
+        if(depth<88.f && o.y<681) {
+            float4 trace=cloudTex(p/131.f+float3(-t*.012f,t*.001f,.09f))-.5f;
+            float warp=dot(trace,float4(1.42f,.61f,.374f,.21f));
+            float gust=sstep(88,24,depth)*window(432,473,612,658,p.y);
+            color*=1+gust*(.13f*warp+.078f*dot(sun,rd));
+            color+=gust*solar*(.017f+.014f*warp)*sstep(-.87f,.69f,mu);
+        }
+        color=air(color,o,rd,depth,sun);
+        float tr=exp(-mass*step);
+        sum+=transmit*(1-tr)*color;
+        transmit*=tr;
+    }
+    return sum+transmit*behind;
+}
+// The low-altitude mist has a much shorter scale height than the clear air.
+// Stratified shadow rays give light shafts coherent with the geometry.
+float3 atmosphere(float3 c,float3 o,float3 d,float dist,float3 sun,float t,float xi) {
+    float h=max(0.f,o.y+.488f*d.y*dist);
+    float co=dot(sun,d);
+    float deep=sstep(525,150,o.y);
+    float low=exp(-.0048f*h);
+    float3 optical=extinction*dist*exp(-h*.00035f);
+    optical+=dist*low*float3(.00031f,.000362f,.000407f);
+    float3 T=exp(-optical);
+    float3 haze=lerp(float3(.267f,.384f,.56f),float3(.081f,.156f,.263f),deep);
+    haze+=solar*.034f*saturate(.67f*co+.36f);
+    float3 p=o+dist*xi*d;
+    // The original averages many strata across independent samples.
+    // Spread the solar visibility samples along the eye segment.
+    float vis=0;
+    int count=CinemaQuality!=0?3:1;
+    [loop] for(int i=0;i<count;i++){
+        float3 q=o+d*(dist*(xi+i)/count);
+        vis+=blocked(q,sun,.08f,14200.f)?0.f:1.f;
+    }
+    vis/=count;
+    float aa=CinemaQuality?transSun(p,sun,t):.8;
+    float s=.26f+.74f*aa;
+    float3 hit=o+dist*d;
+    if(hit.y<673.f && dist>17.f) {
+        float penumbra=CinemaQuality?transSun(hit,sun,t):aa;
+        c*=.772f+.228f*penumbra;
+    }
+    float forward=pow(saturate(co),7.f);
+    float phase=.093f+.085f*sq(co)+.209f*forward+.52f*pow(saturate(co),37.f);
+    float relative=exp(-max(0.f,p.y)*.0036f);
+    float wisps=.67f+.52f*cloudTex(p*.00135f+float3(.024f,-.516f,-.001f*t)).r;
+    float3 sunlit=solar*(phase*vis*s)*(.65f+.35f*relative)*wisps;
+    float3 radiance=(1-T)*(haze+sunlit);
+    float mist=exp(-.033f*max(0.f,p.y));
+    float canyon=window(184,353,731,924,p.z);
+    float scatter=.00029f+.00032f*canyon;
+    float eddies=fbmField(float2(p.x*.013f+.002f*t,p.z*.011f));
+    radiance+=min(dist,760.f)*mist*scatter*(.66f+.65f*eddies)*(float3(.055f,.102f,.164f)+solar*(.09f+.36f*forward)*vis);
+    float lake=sstep(702.f,789.f,o.z);
+    radiance*=1.f-lake*.205f;
+    return c*T+radiance;
+}
+
+uint ihash(uint x){x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;x^=x>>16;return x;}
+uint lattice(int2 i,int n){uint2 u=uint2(i)&uint(n-1);return u.x+u.y*739159u;}
+float2 rand2(uint a){return float2(rnd(a),rnd(a+0x49281u));}
+// Airborne droplets. Each layer is fixed in world space, with subframe
+// travel integrated as a short projected segment on its tangent plane.
+float3 droplets(float3 o,float3 rt,float3 vel,float3 sun,float t,float maxDist,float3 color,bool falling) {
+    float cloud=window(10.25f,12.41f,15.38f,16.82f,t);
+    float skim=window(20.39f,21.07f,28.68f,29.3f,t);
+    float amount=falling?cloud:skim;
+    if(amount<=0.f)return color;
+    float3 ro=falling?float3(o.x,o.z,-o.y):o;
+    float3 d=falling?float3(rt.x,rt.z,-rt.y):rt;
+    float3 dv=falling?float3(vel.x,vel.z,-vel.y):vel;
+    if(d.z<.16f)return color;
+    float2 slope=d.xy/d.z;
+    float cell=falling?1.348f:.643f;
+    float shutter=falling?1.24f:.84f;
+    float2 shift=(dv.xy-slope*dv.z)*.5f*shutter;
+    float speed=length(shift);
+    shift*=min(1.f,.212f*cell/max(.0001f,speed));
+    float start=floor(ro.z/cell);
+    float fallMist=1-sstep(1.4f,12.f,abs(o.z-470));
+    float haze=0;
+    int planes=falling?15:25;
+    [loop] for(int i=0;i<planes;i++){
+        int id=int(start)+i;
+        uint key=ihash(asuint(id)+79221);
+        float plane=(float(id)+.12f+.76f*rnd(key))*cell;
+        float depth=(plane-ro.z)/d.z;
+        if(depth<.11f)continue;
+        if(depth>maxDist)break;
+        float2 uv=ro.xy+slope*(plane-ro.z);
+        if(!falling && (uv.y>1.42f+6.4f*fallMist||uv.y<-.01f))continue;
+        float2 p=uv/cell+rand2(key+1)*12;
+        int2 ij=int2(floor(p));
+        uint code=ihash(key+lattice(ij,2048));
+        float val=rnd(code);
+        if(val>(falling?.086f+.241f*amount:.42f))continue;
+        float2 center=.225f+.55f*rand2(code+11);
+        float2 q=(frac(p)-center)*cell;
+        float along=clamp(dot(q,shift)/(dot(shift,shift)+.000001f),-1.f,1.f);
+        float perp=length(q-shift*along);
+        float size=lerp(.0011f,.0091f,pow(rnd(code+13),2.66f));
+        float width=size+depth*.00054f;
+        if(perp>2.1f*width)continue;
+        float power=amount;
+        if(!falling) {
+            float atFall=1-sstep(1.6f,10.f,length(float2(uv.x,plane)-pool));
+            float energy=current(float2(uv.x,plane)).r;
+            float h=max(.1f,uv.y);
+            power=skim*max(energy*sstep(1.32f,.16f,h),atFall*sstep(6.4f,1.25f,h));
+            power*=1.9f;
+        }
+        float alpha=power*(1-sstep(.18f*width,1.97f*width,perp));
+        alpha*=sstep(.18f,1.26f,depth)*sstep(planes*cell,planes*cell*.52f,depth);
+        alpha*=size/width*min(.55f,1.95f*width/(.003f+speed));
+        haze+=alpha*(.68f+.55f*rnd(code+43))*(1-.47f*sq(along));
+    }
+    float3 glint=falling?float3(.67f,.792f,.93f):float3(.552f,.719f,.849f)+solar*.39f*pow(saturate(dot(sun,rt)),3.f);
+    return lerp(color,glint,saturate(haze*1.24f));
+}

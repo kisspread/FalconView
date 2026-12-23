@@ -1,0 +1,11 @@
+/Binaries/
+/Intermediate/
+/DerivedDataCache/
+/Saved/
+/.vs/
+/.idea/
+/Scripts/__pycache__/
+*.sln*
+*.vcxproj*
+
+*.log

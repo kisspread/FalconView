@@ -1,0 +1,15 @@
+{
+    "FileVersion": 3,
+    "EngineAssociation": "{FA338EB0-4AC5-2BCB-69F0-A58BC6562C6D}",
+    "Category": "Experiments",
+    "Description": "FalconView | Peregrine",
+    "Modules": [
+        { "Name": "FalconView", "Type": "Runtime", "LoadingPhase": "PostConfigInit" }
+    ],
+    "Plugins": [
+        { "Name": "ProceduralMeshComponent", "Enabled": true },
+        { "Name": "PythonScriptPlugin", "Enabled": true, "TargetAllowList": ["Editor"] },
+        { "Name": "EditorScriptingUtilities", "Enabled": true, "TargetAllowList": ["Editor"] },
+        { "Name": "AndroidFileServer", "Enabled": false }
+    ]
+}

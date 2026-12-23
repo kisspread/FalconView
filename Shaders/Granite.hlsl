@@ -1,0 +1,21 @@
+// Use the original cliff/stone tag instead of a hard horizontal height cutoff.
+float3 n=geo;
+float3 q=p*(KindUV.x>4.5?.81:1.51);
+float4 a=stoneField.read3(FieldTex,FieldTexSampler,q*.123,w);
+float4 b=stoneField.read3(FieldTex,FieldTexSampler,p*.86+.087*a.r,w);
+float4 c=stoneField.read3(FieldTex,FieldTexSampler,q*3.8+.11*b.g,w);
+float4 d=stoneField.read3(FieldTex,FieldTexSampler,q*22+a.r,w);
+    float2 strat=float2(p.x*.81+p.z*.58,p.y-.228f*p.x+.132f*p.z+.14f*b.g);
+    float grain=f.fractal(FieldTex,FieldTexSampler,strat*float2(.19f,2.05f)+a.gb*.081f);
+    float thin=f.fractal(FieldTex,FieldTexSampler,strat*float2(.4f,7.7f)+b.gb*.15f);
+    float streak=f.fractal(FieldTex,FieldTexSampler,float2(p.x*.75-p.z*.67+.32*p.y,p.y)*float2(.77f,.029f)+b.bg*.07f);
+    float k=dot(float4(a.g,b.g,c.g,d.g)-.5f,float4(.63f,.48f,.4f,.37f))+.29f*grain+.14f*thin;
+    float cracks=smoothstep(.012f,.143f,b.w+.13f*(c.g-.45f))*(.68f+.32f*smoothstep(.006f,.13f,c.a));
+    float veinLine=1-smoothstep(.0f,.085f,abs(grain+.26f*b.g-.17f));
+    float lichen=smoothstep(.23f,.46f,k+streak*.31f+.21f*(d.g-.43f)+n.y*.12f);
+    float3 albedo=lerp(float3(.073f,.079f,.093f),float3(.369f,.336f,.294f),saturate(.47f+.83f*k+.22f*streak));
+    albedo*=.72f+.17f*cracks+.15f*veinLine+.14f*thin;
+    albedo*=.54f+.46f*smoothstep(.003f,.096f,a.a+.13f*(b.g-.5f));
+    albedo=lerp(albedo,float3(.134f,.141f,.048f),.75f*lichen);
+    float wet=1-smoothstep(.15f,1.38f,p.y+(c.r-.5f)*.35f+.61f*(a.r-.5f));
+    return albedo*InstanceTint*(1.f-.51f*wet);
